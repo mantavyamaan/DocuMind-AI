@@ -28,7 +28,7 @@ Instead of relying on computationally expensive fine-tuning, this project utiliz
 * **Document Parsing:** `unstructured`
 * **Search:** `rank_bm25`, `BAAI/bge-reranker-base`
 * **Backend:** FastAPI
-* **Frontend:** Custom HTML/CSS/Vanilla JS (Glassmorphic)
+* **Frontend:** Custom HTML/CSS/Vanilla JS and WebGL2 for the 3D scene, without libraries
 * **Local Mode Stack:** ChromaDB, `nomic-embed-text`
 * **Enterprise Cloud Stack:** Amazon S3, Pinecone, OpenAI (`text-embedding-3-small`)
 
@@ -102,7 +102,7 @@ uvicorn main:app
 There is also a simpler Streamlit page, which shows the evaluation results too: `streamlit run app.py`.
 
 ### 2. Ingest the Data (Fully Automated)
-Simply open the Web UI, look for the **Document Management** sidebar, and drag-and-drop a `.pdf`, `.docx`, `.pptx`, or `.txt` file. The backend processes and indexes your file right away.
+Simply open the Web UI, open the **Documents** tab, and drag-and-drop a `.pdf`, `.docx`, `.pptx`, or `.txt` file. The backend processes and indexes your file right away.
 
 To index every file in the `data/` folder at once, including the sample documents, run `python ingest.py`. Do this once after an update of the project too, so that all documents are indexed the same way.
 

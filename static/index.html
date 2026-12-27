@@ -1,101 +1,85 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>DocuMind AI</title>
-    <!-- Google Fonts: Inter -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <!-- Main Stylesheet -->
-    <link rel="stylesheet" href="style.css">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DocuMind AI</title>
+<meta name="description" content="DocuMind AI answers questions from your own documents. It searches them in two ways, keeps the best four passages, answers only from those, and shows its sources.">
+<meta name="author" content="Mantavya Maan">
+<meta name="theme-color" content="#030305">
+<meta name="color-scheme" content="dark">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23f3f4f6'/%3E%3Cstop offset='1' stop-color='%23d1d5db'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='14' fill='url(%23g)'/%3E%3Ctext x='32' y='44' font-family='Arial, sans-serif' font-size='30' font-weight='700' fill='%23000000' text-anchor='middle'%3EDM%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@75..125,400..700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
 </head>
-<body>
-    <div class="app-container">
-        <!-- Sidebar -->
-        <aside class="sidebar glass-panel">
-            <div class="sidebar-header">
-                <div class="logo">
-                    <span class="icon">🧠</span>
-                    <h1>DocuMind AI</h1>
-                </div>
-                <p class="subtitle">Secure RAG Knowledge Base</p>
-            </div>
-            
-            <div class="sidebar-section">
-                <h3>📄 Document Management</h3>
-                <p class="section-desc">Upload your documents here to automatically ingest them into the secure vector database.</p>
-                
-                <div class="upload-zone" id="uploadZone">
-                    <input type="file" id="fileInput" accept=".txt,.pdf,.docx,.pptx" hidden>
-                    <div class="upload-content">
-                        <span class="upload-icon">📁</span>
-                        <p>Click to Upload Document</p>
-                        <small>txt, pdf, docx, pptx</small>
-                    </div>
-                </div>
-                <div id="uploadStatus" class="status-msg"></div>
-            </div>
-
-            <div class="sidebar-section">
-                <h3>📚 Knowledge Base</h3>
-                <p class="section-desc">Current environment mode:</p>
-                <div class="env-badge local" id="envBadge">Local Mode</div>
-            </div>
-
-            <div class="sidebar-section">
-                <h3>🕰️ History</h3>
-                <button id="loadHistoryBtn" class="history-btn">Load Past Chats</button>
-            </div>
-        </aside>
-
-        <!-- Main Content -->
-        <main class="main-content">
-            <header class="main-header glass-panel">
-                <h2>AI Comparison: RAG vs. Base Model</h2>
-                <p>Ask a question. Compare how the context-aware RAG model answers versus the generic Base LLM.</p>
-            </header>
-
-            <div class="chat-container">
-                <!-- RAG Column -->
-                <div class="chat-column rag-col glass-panel">
-                    <div class="col-header">
-                        <h3>✨ DocuMind AI (RAG Optimized)</h3>
-                        <span class="badge rag-badge">Retrieval-Augmented</span>
-                    </div>
-                    <div class="chat-box" id="ragChatBox">
-                        <div class="message system-msg">Hello! I am DocuMind AI. Upload documents and ask me questions about them. I will only answer based on your securely provided knowledge.</div>
-                    </div>
-                </div>
-
-                <!-- Base Column -->
-                <div class="chat-column base-col glass-panel">
-                    <div class="col-header">
-                        <h3>🤖 Base Model (Qwen2.5)</h3>
-                        <span class="badge base-badge">Standard LLM</span>
-                    </div>
-                    <div class="chat-box" id="baseChatBox">
-                        <div class="message system-msg">I am the standard base model. I answer purely based on my general pre-training, without access to your private documents.</div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Input Area -->
-            <div class="input-area glass-panel">
-                <form id="chatForm">
-                    <div class="input-wrapper">
-                        <input type="text" id="questionInput" placeholder="Ask a question about your documents..." required autocomplete="off">
-                        <button type="submit" id="sendBtn">
-                            <span class="send-icon">➤</span>
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </main>
+<body id="top">
+<a class="skip" href="#panel">Skip to the controls</a>
+<header class="nav"><div class="wrap">
+  <a class="brand" href="#top"><span>DM</span><b>DocuMind AI</b></a>
+  <span></span>
+  <span class="state off" id="state">Checking the service</span>
+</div></header>
+<main>
+<section class="bench">
+  <div class="scene" id="scene"></div>
+  <div class="wrap cols">
+    <div class="stage">
+      <header id="words">
+        <p class="kind">DocuMind AI</p>
+        <h1 class="metal" data-t="What do your documents say?">What do your documents say?</h1>
+        <p class="verdict" id="verdict" aria-live="polite">Ask a question. DocuMind searches your documents in two ways, keeps the best four passages, and answers only from those.</p>
+      </header>
+      <div class="box" id="box"><div class="tag" data-page></div><div class="tag" data-page></div><div class="tag" data-page></div><div class="tag" data-page></div></div>
+      <p class="legend" id="legend">Each metal page is a passage from the documents, and the lens above them is the reader.</p>
+      <div class="facts" id="facts"><div class="fact"><span></span><b>–</b></div><div class="fact"><span></span><b>–</b></div><div class="fact"><span></span><b>–</b></div><div class="fact"><span></span><b>–</b></div></div>
     </div>
+    <div class="panel" id="panel">
+      <div class="bar foil"><div class="seg" role="tablist" aria-label="Views" style="--n:4"><button type="button" role="tab" data-tab="ask" id="t-ask" aria-controls="p-ask" aria-selected="true">Ask</button><button type="button" role="tab" data-tab="found" id="t-found" aria-controls="p-found" aria-selected="false" tabindex="-1">Passages</button><button type="button" role="tab" data-tab="docs" id="t-docs" aria-controls="p-docs" aria-selected="false" tabindex="-1">Documents</button><button type="button" role="tab" data-tab="past" id="t-past" aria-controls="p-past" aria-selected="false" tabindex="-1">History</button></div></div>
 
-    <!-- Main Script -->
-    <script src="script.js"></script>
+      <div class="pane" role="tabpanel" id="p-ask" aria-labelledby="t-ask">
+        <section class="card foil">
+          <h2><label for="question">Your question</label></h2>
+          <form id="form"><textarea id="question" rows="2" placeholder="Ask a question about your documents…"></textarea>
+          <div class="act"><button type="submit" class="btn solid" id="ask">Ask DocuMind <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15m-6-6l6 6-6 6"/></svg></button><button type="button" class="btn soft" id="attach"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.500l-8.100 8.100a5 5 0 0 1-7.100-7.100l8.500-8.500a3.400 3.400 0 0 1 4.800 4.800l-8.400 8.400a1.700 1.700 0 0 1-2.400-2.400l7.500-7.500"/></svg> Add a document</button><input type="file" id="files" accept=".txt,.pdf,.docx,.pptx" hidden></div></form>
+          
+        </section>
+        
+        <div class="pane" id="turns" aria-live="polite"></div>
+      </div>
+
+      <div class="pane" role="tabpanel" id="p-found" aria-labelledby="t-found" hidden><section class="card foil" id="found-none"><h2>The passages behind the answer</h2><p>Ask a question first. The passages that DocuMind kept will show here, word for word.</p></section><div class="pane" id="passages"></div></div>
+
+      <div class="pane" role="tabpanel" id="p-docs" aria-labelledby="t-docs" hidden>
+        <section class="card foil" id="drop"><h2>Add a document</h2><p>It is cut into passages and added to your library at once. Text, PDF, Word and PowerPoint files work.</p>
+          <div class="act"><button type="button" class="btn solid" id="choose"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.500l-8.100 8.100a5 5 0 0 1-7.100-7.100l8.500-8.500a3.400 3.400 0 0 1 4.800 4.800l-8.400 8.400a1.700 1.700 0 0 1-2.400-2.400l7.500-7.500"/></svg> Choose a file</button></div><p class="hint">Or drop one here.</p><p class="note" id="added" role="status" hidden></p></section>
+        <section class="card foil"><h2>Added in this visit</h2><div class="shelf" id="shelf"></div></section>
+        <p class="note" id="in-local"><b>Everything stays on this computer.</b> Your files are in the <code>data</code> folder, ChromaDB keeps the passages, and Ollama runs the model. To keep files and passages in Amazon S3 and Pinecone instead, set <code>USE_CLOUD_SETUP=true</code> in your <code>.env</code> file.</p>
+        <p class="note" id="in-cloud" hidden><b>Files and passages are in the cloud.</b> Amazon S3 keeps the files, OpenAI turns passages into numbers, and Pinecone keeps those. The answers still come from the model on this computer.</p>
+      </div>
+
+      <div class="pane" role="tabpanel" id="p-past" aria-labelledby="t-past" hidden><section class="card foil"><h2>Past questions</h2><p id="past-say">Every question is kept in <code>chat_history.db</code> on your computer.</p></section><div class="pane" id="past"></div></div>
+    </div>
+  </div>
+</section>
+<div class="below"><div class="ground" aria-hidden="true"></div>
+<section id="how"><div class="wrap">
+  <h2 class="metal big" data-t="Two searches, one answer" style="display:inline-block">Two searches, one answer</h2>
+  <p class="sub">A language model alone answers from memory, and sometimes makes things up. DocuMind gives it the right pages first, and tells it to use nothing else.</p>
+  <div class="steps4">
+    <article class="foil"><svg viewBox="0 0 240 110" aria-hidden="true"><rect class="soft-l" x="24" y="12" width="66" height="86" rx="7"/><path class="faint" d="M36 28h42M36 40h42M36 52h30M36 64h42M36 76h24"/><path class="dash" d="M98 55h34"/><rect class="soft-l" x="142" y="16" width="62" height="22" rx="5"/><path class="hard" d="M152 27h36"/><rect class="soft-l" x="150" y="44" width="62" height="22" rx="5"/><path class="hard" d="M160 55h28"/><rect class="soft-l" x="158" y="72" width="62" height="22" rx="5"/><path class="hard" d="M168 83h40"/></svg><h3><span class="metal" data-t="It cuts documents up">It cuts documents up</span></h3><p>Each file becomes short passages of about 800 characters that overlap a little, so no sentence is lost between two.</p></article>
+    <article class="foil"><svg viewBox="0 0 240 110" aria-hidden="true"><circle class="soft-l" cx="96" cy="55" r="38"/><circle class="soft-l" cx="144" cy="55" r="38"/><circle class="dim-l" cx="78" cy="42" r="5.500"/><circle class="dim-l" cx="84" cy="68" r="5.500"/><circle class="solid-l" cx="120" cy="48" r="5.500"/><circle class="solid-l" cx="118" cy="66" r="5.500"/><circle class="dim-l" cx="158" cy="44" r="5.500"/><circle class="dim-l" cx="164" cy="66" r="5.500"/></svg><h3><span class="metal" data-t="It searches twice">It searches twice</span></h3><p>One search looks for the same meaning, the other for the same words. Each brings its 15 best passages.</p></article>
+    <article class="foil"><svg viewBox="0 0 240 110" aria-hidden="true"><path class="hard" d="M40 18h147.20000000000002"/><path class="hard" d="M40 33h112"/><path class="hard" d="M40 48h86.4"/><path class="hard" d="M40 63h64"/><path class="faint" d="M40 78h41.6"/><path class="faint" d="M40 93h28.8"/><path class="dash" d="M28 71h184"/></svg><h3><span class="metal" data-t="It keeps the best four">It keeps the best four</span></h3><p>A second model reads the question next to each passage, and puts them in order. Only the top four go on.</p></article>
+    <article class="foil"><svg viewBox="0 0 240 110" aria-hidden="true"><path class="soft-l" d="M30 18h150a10 10 0 0 1 10 10v44a10 10 0 0 1-10 10H78L56 98V82H30a10 10 0 0 1-10-10V28a10 10 0 0 1 10-10z"/><path class="hard" d="M38 38h116M38 52h92"/><path class="solid-l" d="M38 62h34v9H38z"/></svg><h3><span class="metal" data-t="It answers with sources">It answers with sources</span></h3><p>The answer uses those passages and names the files. If they don't hold the answer, it says so.</p></article>
+  </div>
+</div></section>
+</div>
+</main>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="scene.js"></script>
+<script src="api.js"></script>
+<script src="app.js"></script>
 </body>
 </html>
