@@ -119,8 +119,8 @@ document.addEventListener("DOMContentLoaded", () => {
         
         // Mock delay for UI showcasing
         setTimeout(() => {
-            uploadStatus.className = "status-msg success";
-            uploadStatus.innerText = `✅ Automated Ingestion Complete for ${file.name}!`;
+            uploadStatus.className = "status-msg warning";
+            uploadStatus.innerText = `This is a demo, so ${file.name} was not read or uploaded.`;
         }, 1500);
     }
     
