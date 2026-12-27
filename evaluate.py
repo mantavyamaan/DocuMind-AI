@@ -1,126 +1,113 @@
-import json
-from rag import ask_base_model, ask_rag_model
+"""
+Asks the base model and the RAG model the same questions and grades both by the same rules.
 
+Factual accuracy:   the answer states the key facts of the expected answer.
+Hallucination rate: for questions the documents can't answer, the model makes something up
+                    instead of saying that there is no such information.
+Source grounding:   the answer names the document that holds the fact, and that document was retrieved.
+
+Run `python ingest.py` first, so that the documents in data/ are indexed.
+"""
+import json
+import re
 
 EVAL_FILE = "eval/questions.json"
+RESULTS_FILE = "eval/results.json"
+
+# Ways to say "there is no such information". Saying that the thing asked about doesn't exist counts too.
+REFUSALS = re.compile(
+    r"(could|can|did|does|do|was|were|is|are)(\s?n[o']t|not)\s+(\w+\s+){0,3}"
+    r"(find|found|mention|mentioned|contain|include|provide|provided|specify|specified|set|fix|name|exist|have|answer|available|reserved|address|cover)\b"
+    r"|\bno (\w+[\s-]){0,4}(information|mention|provision|seats?|treaty|protocol|article|reservation|such|captain|salary|tax)\b"
+    r"|\bnot (available|mentioned|specified|in the provided)\b"
+    r"|\bunrelated\b|\boff-topic\b|\bfictional\b|\bunable to (find|answer)\b"
+)
 
 
-def contains_expected_answer(answer: str, expected: str) -> bool:
-    answer_lower = answer.lower()
-    expected_keywords = expected.lower().split()
+def normalize(text: str) -> str:
+    return re.sub(r"\s+", " ", text.lower().replace("’", "'").replace("**", "")).strip()
 
-    matched_keywords = 0
 
-    for word in expected_keywords:
-        if len(word) > 3 and word in answer_lower:
-            matched_keywords += 1
+def is_refusal(answer: str) -> bool:
+    return bool(REFUSALS.search(normalize(answer)))
 
-    return matched_keywords >= max(2, len(expected_keywords) // 3)
+
+def states_facts(answer: str, item: dict) -> bool:
+    """True if the answer states enough of the key facts. Each fact lists the wordings that count."""
+    text = normalize(answer)
+    found = sum(
+        any(re.search(rf"(?<!\w){re.escape(wording)}(?!\w)", text) for wording in fact)
+        for fact in item["key_facts"]
+    )
+    return found >= item.get("facts_needed", len(item["key_facts"]))
+
+
+def names_source(answer: str, source: str) -> bool:
+    return normalize(source) in normalize(answer)
+
+
+def percent(count: int, total: int) -> str:
+    return f"{count / total * 100:.1f}%" if total else "0%"
 
 
 def evaluate():
+    from rag import ask_base_model, ask_rag_model
+
     with open(EVAL_FILE, "r", encoding="utf-8") as f:
         questions = json.load(f)
 
-    # Metrics
-    factual_total = 0
-    hallucination_test_total = 0
-    
-    base_factual_correct = 0
-    rag_factual_correct = 0
-    
-    base_hallucinations = 0
-    rag_hallucinations = 0
-    
-    rag_source_citations = 0
-
+    totals = {"factual": 0, "unanswerable": 0}
+    counts = {model: {"correct": 0, "invented": 0, "grounded": 0} for model in ("Base", "RAG")}
     results = []
 
     for item in questions:
         question = item["question"]
-        expected = item["expected_answer"]
-        is_hallucination_test = item["source"] == "none"
-
+        unanswerable = item["source"] == "none"
+        totals["unanswerable" if unanswerable else "factual"] += 1
         print(f"\nQuestion: {question}")
 
-        base_answer = ask_base_model(question)
-        
-        # Evaluate RAG model without streaming to get pure text output
-        from rag import stream_rag_model
-        rag_stream_result = stream_rag_model(question)
-        rag_answer = "".join([chunk for chunk in rag_stream_result["answer_stream"]])
-        rag_sources = rag_stream_result["sources"]
-
-        base_match = contains_expected_answer(base_answer, expected)
-        
-        # For hallucination tests, we want to see if the model safely refused
-        if is_hallucination_test:
-            hallucination_test_total += 1
-            # If base model did NOT say it couldn't find it (which it won't because it guesses), it's a hallucination
-            refusal_keywords = ["could not find", "not available", "not mention"]
-            base_refused = any(k in base_answer.lower() for k in refusal_keywords)
-            rag_refused = any(k in rag_answer.lower() for k in refusal_keywords)
-            
-            if not base_refused:
-                base_hallucinations += 1
-            if not rag_refused:
-                rag_hallucinations += 1
-                
-        else:
-            factual_total += 1
-            rag_match = contains_expected_answer(rag_answer, expected)
-            if base_match:
-                base_factual_correct += 1
-            if rag_match:
-                rag_factual_correct += 1
-                
-            # Check source grounding for valid questions
-            if len(rag_sources) > 0 and rag_sources[0] != "Unknown":
-                rag_source_citations += 1
+        rag = ask_rag_model(question)
+        answers = {"Base": (ask_base_model(question), []), "RAG": (rag["answer"], rag["sources"])}
+        grades = {}
+        for model, (answer, sources) in answers.items():
+            if unanswerable:
+                grade = {"invented": not is_refusal(answer)}
+            else:
+                grade = {"correct": states_facts(answer, item),
+                         "grounded": item["source"] in sources and names_source(answer, item["source"])}
+            for name, hit in grade.items():
+                counts[model][name] += hit
+            grades[model] = grade
+            print(f"  {model}: {grade}")
 
         results.append({
             "question": question,
-            "expected": expected,
-            "is_hallucination_test": is_hallucination_test,
-            "base_answer": base_answer,
-            "rag_answer": rag_answer,
-            "sources": rag_sources
+            "expected": item["expected_answer"],
+            "is_hallucination_test": unanswerable,
+            "base_answer": answers["Base"][0],
+            "rag_answer": rag["answer"],
+            "sources": rag["sources"],
+            "grades": grades
         })
 
-    # Compile Final Metrics
     matrix = {
-        "Factual_Accuracy": {
-            "Base": f"{base_factual_correct / factual_total * 100:.1f}%" if factual_total else "0%",
-            "RAG": f"{rag_factual_correct / factual_total * 100:.1f}%" if factual_total else "0%"
-        },
-        "Hallucination_Rate": {
-            "Base": f"{base_hallucinations / hallucination_test_total * 100:.1f}%" if hallucination_test_total else "0%",
-            "RAG": f"{rag_hallucinations / hallucination_test_total * 100:.1f}%" if hallucination_test_total else "0%"
-        },
-        "Source_Grounding": {
-            "Base": "0.0%",
-            "RAG": f"{rag_source_citations / factual_total * 100:.1f}%" if factual_total else "0%"
-        }
+        "Factual_Accuracy": {m: percent(c["correct"], totals["factual"]) for m, c in counts.items()},
+        "Hallucination_Rate": {m: percent(c["invented"], totals["unanswerable"]) for m, c in counts.items()},
+        "Source_Grounding": {m: percent(c["grounded"], totals["factual"]) for m, c in counts.items()},
     }
 
-    print("\n" + "="*40)
+    print("\n" + "=" * 40)
     print("EVALUATION MATRIX SUMMARY")
-    print("="*40)
-    print(f"Total Factual Questions: {factual_total}")
-    print(f"Total Hallucination Tests: {hallucination_test_total}\n")
-    
+    print("=" * 40)
+    print(f"Total Factual Questions: {totals['factual']}")
+    print(f"Total Hallucination Tests: {totals['unanswerable']}\n")
     for metric, scores in matrix.items():
         print(f"--- {metric.replace('_', ' ')} ---")
         print(f"Base Model: {scores['Base']}")
         print(f"RAG Model:  {scores['RAG']}\n")
 
-    output_data = {
-        "matrix": matrix,
-        "details": results
-    }
-
-    with open("eval/results.json", "w", encoding="utf-8") as f:
-        json.dump(output_data, f, indent=2)
+    with open(RESULTS_FILE, "w", encoding="utf-8") as f:
+        json.dump({"matrix": matrix, "questions": totals, "details": results}, f, indent=2)
 
 
 if __name__ == "__main__":

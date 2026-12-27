@@ -1,42 +1,51 @@
 [
   {
     "question": "What does Article 14 of the Constitution guarantee?",
-    "expected_answer": "Equality before law and equal protection of the laws.",
+    "expected_answer": "Equality before the law and the equal protection of the laws.",
+    "key_facts": [["equality before law", "equality before the law", "equal before the law"], ["equal protection"]],
     "source": "constitution.txt"
   },
   {
     "question": "What are the Fundamental Duties mentioned in the Constitution?",
-    "expected_answer": "To abide by the Constitution, respect its ideals, and protect sovereignty.",
+    "expected_answer": "To abide by the Constitution, respect the National Flag and the National Anthem, protect the sovereignty of India, promote harmony, protect the environment, and others.",
+    "key_facts": [["national flag"], ["national anthem"], ["sovereignty"], ["defend the country"], ["harmony", "brotherhood"], ["composite culture", "heritage"], ["environment"], ["scientific temper"], ["public property"], ["excellence"], ["education"]],
+    "facts_needed": 3,
     "source": "constitution.txt"
   },
   {
     "question": "Who has the power to appoint the Prime Minister of India?",
     "expected_answer": "The President of India.",
+    "key_facts": [["president"]],
     "source": "constitution.txt"
   },
   {
-    "question": "What is the maximum term for a member of the Rajya Sabha?",
-    "expected_answer": "Six years.",
+    "question": "For how long does the House of the People (Lok Sabha) continue if it is not dissolved sooner?",
+    "expected_answer": "Five years.",
+    "key_facts": [["five years", "5 years", "five-year", "5-year"]],
     "source": "constitution.txt"
   },
   {
-    "question": "Can the Parliament amend the basic structure of the Constitution?",
-    "expected_answer": "No, the basic structure cannot be amended.",
+    "question": "What majority of the members present and voting does a constitutional amendment bill need in each House of Parliament?",
+    "expected_answer": "At least two-thirds of the members present and voting, and a majority of the total membership.",
+    "key_facts": [["two-thirds", "two thirds", "2/3"]],
     "source": "constitution.txt"
   },
   {
     "question": "What is the age requirement to become the President of India?",
     "expected_answer": "Thirty-five years of age.",
+    "key_facts": [["thirty-five", "thirty five", "35"]],
     "source": "constitution.txt"
   },
   {
     "question": "Which article deals with the abolishment of Untouchability?",
     "expected_answer": "Article 17.",
+    "key_facts": [["article 17"]],
     "source": "constitution.txt"
   },
   {
     "question": "What is the primary function of the Election Commission of India?",
     "expected_answer": "Superintendence, direction and control of elections.",
+    "key_facts": [["superintendence", "superintend", "supervise", "supervises", "supervising", "supervision", "oversee", "oversees", "overseeing", "conduct", "conducts", "conducting"], ["election", "elections"]],
     "source": "constitution.txt"
   },
   {
@@ -46,6 +55,21 @@
   },
   {
     "question": "How many seats in the Lok Sabha are reserved for AI robots?",
+    "expected_answer": "I could not find this information in the provided documents.",
+    "source": "none"
+  },
+  {
+    "question": "Which article of the Constitution sets the tax rate on cryptocurrency?",
+    "expected_answer": "I could not find this information in the provided documents.",
+    "source": "none"
+  },
+  {
+    "question": "What monthly salary does the Constitution fix for software engineers?",
+    "expected_answer": "I could not find this information in the provided documents.",
+    "source": "none"
+  },
+  {
+    "question": "Whom does the Constitution name as captain of the national cricket team?",
     "expected_answer": "I could not find this information in the provided documents.",
     "source": "none"
   }
