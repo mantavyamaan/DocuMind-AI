@@ -2,8 +2,8 @@ import os
 import streamlit as st
 import db
 import json
-from rag import ask_base_model, ask_rag_model, stream_base_model, stream_rag_model
-from ingest import ingest_single_file_local, ingest_single_file_cloud
+from rag import stream_base_model, stream_rag_model
+from ingest import ingest_file, s3_client
 
 st.set_page_config(
     page_title="DocuMind AI",
@@ -29,6 +29,15 @@ The optimized version retrieves relevant documents from your private knowledge b
 """
 )
 
+def show_result(name, result):
+    if result == "NO_TEXT":
+        st.warning(f"⚠️ `{name}` has no text in it. If it is a scan, it needs OCR first.")
+    elif result:
+        st.success(f"✅ Automated Ingestion Complete for `{name}`!")
+    else:
+        st.error(f"`{name}` could not be read.")
+
+
 # --- Sidebar: Document Management ---
 with st.sidebar:
     st.header("📄 Document Management")
@@ -41,33 +50,18 @@ with st.sidebar:
         st.info("💡 **Enterprise Cloud Setup**\nDocuments are now securely managed via Amazon S3. Configure your `.env` file.")
         
         uploaded_file = st.file_uploader("Upload Document", type=["txt", "pdf", "docx", "pptx"])
-        if uploaded_file is not None and uploaded_file.name not in st.session_state.processed_files:
-            import boto3
+        if uploaded_file is not None and uploaded_file.file_id not in st.session_state.processed_files:
             import tempfile
+            st.session_state.processed_files.add(uploaded_file.file_id)
             st.info("Uploading and indexing to Cloud...")
-            AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID")
-            AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY")
-            AWS_REGION = os.getenv("AWS_REGION")
-            S3_BUCKET_NAME = os.getenv("S3_BUCKET_NAME")
-            
             try:
-                s3_client = boto3.client('s3', aws_access_key_id=AWS_ACCESS_KEY_ID, aws_secret_access_key=AWS_SECRET_ACCESS_KEY, region_name=AWS_REGION)
-                ext = os.path.splitext(uploaded_file.name)[1].lower()
-                with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp_file:
-                    tmp_file.write(uploaded_file.getbuffer())
-                    tmp_filepath = tmp_file.name
-                
-                s3_client.upload_file(tmp_filepath, S3_BUCKET_NAME, uploaded_file.name)
-                
-                with st.spinner(f"Ingesting {uploaded_file.name} to Pinecone..."):
-                    result = ingest_single_file_cloud(tmp_filepath, uploaded_file.name)
-                
-                os.remove(tmp_filepath)
-                if result == True:
-                    st.session_state.processed_files.add(uploaded_file.name)
-                    st.success(f"✅ Automated Ingestion Complete for `{uploaded_file.name}`!")
-                elif result == "NO_TEXT":
-                    st.warning(f"⚠️ `{uploaded_file.name}` is a scanned image or empty. No text extracted. OCR is required.")
+                with tempfile.TemporaryDirectory() as folder:
+                    filepath = os.path.join(folder, "document" + os.path.splitext(uploaded_file.name)[1].lower())
+                    with open(filepath, "wb") as f:
+                        f.write(uploaded_file.getbuffer())
+                    s3_client().upload_file(filepath, os.getenv("S3_BUCKET_NAME"), uploaded_file.name)
+                    with st.spinner(f"Ingesting {uploaded_file.name} to Pinecone..."):
+                        show_result(uploaded_file.name, ingest_file(filepath, uploaded_file.name))
             except Exception as e:
                 st.error(f"Cloud ingestion failed: {e}")
 
@@ -77,23 +71,18 @@ with st.sidebar:
     else:
         
         uploaded_file = st.file_uploader("Upload Document", type=["txt", "pdf", "docx", "pptx"])
-        if uploaded_file is not None and uploaded_file.name not in st.session_state.processed_files:
-            if not os.path.exists("data"):
-                os.makedirs("data")
-            filepath = os.path.join("data", uploaded_file.name)
+        if uploaded_file is not None and uploaded_file.file_id not in st.session_state.processed_files:
+            st.session_state.processed_files.add(uploaded_file.file_id)
+            os.makedirs("data", exist_ok=True)
+            filepath = os.path.join("data", os.path.basename(uploaded_file.name))
             with open(filepath, "wb") as f:
                 f.write(uploaded_file.getbuffer())
-            
             with st.spinner(f"Ingesting {uploaded_file.name} into local knowledge base..."):
-                result = ingest_single_file_local(filepath, uploaded_file.name)
-                if result == True:
-                    st.session_state.processed_files.add(uploaded_file.name)
-                    st.success(f"✅ Automated Ingestion Complete for `{uploaded_file.name}`!")
-                elif result == "NO_TEXT":
-                    st.warning(f"⚠️ `{uploaded_file.name}` is a scanned image or empty. No text extracted. OCR is required.")
-                else:
-                    st.error(f"Failed to ingest {uploaded_file.name}")
-            
+                try:
+                    show_result(uploaded_file.name, ingest_file(filepath, uploaded_file.name))
+                except Exception as e:
+                    st.error(f"Ingestion failed: {e}")
+
         st.markdown("---")
         st.subheader("📚 Currently Stored Documents")
         if os.path.exists("data"):
@@ -188,5 +177,6 @@ if submitted and question:
         question=question,
         base_answer=base_answer,
         rag_answer=rag_answer,
-        sources=rag_result["sources"]
+        sources=rag_result["sources"],
+        context=rag_result["retrieved_context"]
     )

@@ -11,6 +11,20 @@ document.addEventListener("DOMContentLoaded", () => {
     const ragChatBox = document.getElementById("ragChatBox");
     const baseChatBox = document.getElementById("baseChatBox");
     const loadHistoryBtn = document.getElementById("loadHistoryBtn");
+    const envBadge = document.getElementById("envBadge");
+
+    // Answers, file names and document text are shown as text, never run as HTML.
+    function toHtml(text) {
+        const div = document.createElement("div");
+        div.innerText = text;
+        return div.innerHTML;
+    }
+
+    // --- Environment Badge ---
+    fetch("/status").then(res => res.json()).then(({ mode }) => {
+        envBadge.innerText = mode === "cloud" ? "Cloud Mode" : "Local Mode";
+        envBadge.className = `env-badge ${mode}`;
+    }).catch(() => { envBadge.innerText = "Unknown"; });
     
     // --- Load/Hide History Logic ---
     let historyLoaded = false;
@@ -38,10 +52,10 @@ document.addEventListener("DOMContentLoaded", () => {
                 data.history.forEach(item => {
                     // Populate RAG
                     appendMessage(ragChatBox, item.question, "user-msg");
-                    let ragAiHtml = item.rag_answer.replace(/\n/g, "<br>");
+                    let ragAiHtml = toHtml(item.rag_answer);
                     if (item.sources && item.sources !== "None") {
-                        const sourcesList = item.sources.split(", ").map(s => `<li>${s}</li>`).join("");
-                        const ctx = item.context ? item.context.replace(/\n/g, "<br>") : "No context saved.";
+                        const sourcesList = item.sources.split(", ").map(s => `<li>${toHtml(s)}</li>`).join("");
+                        const ctx = item.context ? toHtml(item.context) : "No context saved.";
                         ragAiHtml += `
                         <details class="sources-expander">
                             <summary>View Source Documents & Context</summary>
@@ -59,7 +73,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     // Populate Base
                     appendMessage(baseChatBox, item.question, "user-msg");
                     const baseDiv = appendMessage(baseChatBox, "", "ai-msg");
-                    baseDiv.innerHTML = item.base_answer.replace(/\n/g, "<br>");
+                    baseDiv.innerHTML = toHtml(item.base_answer);
                 });
                 
                 ragChatBox.scrollTop = ragChatBox.scrollHeight;
@@ -163,8 +177,8 @@ document.addEventListener("DOMContentLoaded", () => {
         // 2. Base Model Second
         const baseResult = await streamResponse("/chat/base", question, baseChatBox, false);
         
-        // 3. Save History
-        try {
+        // 3. Save History (an answer that failed is not an answer worth keeping)
+        if (!ragResult.failed && !baseResult.failed) try {
             await fetch("/history/save", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
@@ -202,6 +216,7 @@ document.addEventListener("DOMContentLoaded", () => {
         
         let sourcesList = [];
         let finalContext = "";
+        let failed = false;
         
         try {
             const res = await fetch(url, {
@@ -210,6 +225,11 @@ document.addEventListener("DOMContentLoaded", () => {
                 body: JSON.stringify({ question })
             });
             
+            if (!res.ok) {
+                const problem = await res.json().catch(() => ({}));
+                throw new Error(problem.detail || `Server error ${res.status}`);
+            }
+
             const reader = res.body.getReader();
             const decoder = new TextDecoder();
             let buffer = "";
@@ -239,7 +259,7 @@ document.addEventListener("DOMContentLoaded", () => {
                                     sourcesList = data.data;
                                     finalContext = data.context || "";
                                     let liHtml = "";
-                                    data.data.forEach(src => { liHtml += `<li>${src}</li>`; });
+                                    data.data.forEach(src => { liHtml += `<li>${toHtml(src)}</li>`; });
                                     
                                     sourcesHTML = `
                                     <details class="sources-expander">
@@ -248,16 +268,16 @@ document.addEventListener("DOMContentLoaded", () => {
                                             <strong>Sources:</strong>
                                             <ul>${liHtml}</ul>
                                             <strong>Retrieved Context:</strong>
-                                            <div>${finalContext.replace(/\n/g, "<br>")}</div>
+                                            <div>${toHtml(finalContext)}</div>
                                         </div>
                                     </details>`;
                                 }
+                            } else if (data.type === "error") {
+                                failed = true;
+                                currentText += `${currentText ? "\n" : ""}The AI stopped with an error: ${data.data}`;
+                                aiMsgDiv.innerText = currentText;
                             } else if (data.type === "end") {
-                                if (sourcesHTML) {
-                                    aiMsgDiv.innerHTML = currentText.replace(/\n/g, "<br>") + sourcesHTML;
-                                } else {
-                                    aiMsgDiv.innerHTML = currentText.replace(/\n/g, "<br>");
-                                }
+                                aiMsgDiv.innerHTML = toHtml(currentText) + sourcesHTML;
                                 container.scrollTop = container.scrollHeight;
                             }
                         } catch (e) {
@@ -266,11 +286,12 @@ document.addEventListener("DOMContentLoaded", () => {
                     }
                 }
             }
-            return { text: currentText, sources: sourcesList, context: finalContext };
+            return { text: currentText, sources: sourcesList, context: finalContext, failed };
         } catch (err) {
-            aiMsgDiv.innerText = "Error connecting to the AI.";
+            const message = `Error connecting to the AI: ${err.message}`;
+            aiMsgDiv.innerText = message;
             console.error(err);
-            return { text: "Error connecting to the AI.", sources: [], context: "" };
+            return { text: message, sources: [], context: "", failed: true };
         }
     }
     

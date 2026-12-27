@@ -1,16 +1,17 @@
-import os
 import json
+import os
 import tempfile
-import boto3
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException
+
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 import db
+from ingest import DATA_DIR, SUPPORTED, ingest_file, s3_client
 from rag import stream_base_model, stream_rag_model
-from ingest import ingest_single_file_local, ingest_single_file_cloud
+from store import use_cloud
 
 app = FastAPI(title="DocuMind AI API")
 
@@ -18,105 +19,96 @@ app = FastAPI(title="DocuMind AI API")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+# The endpoints below are plain functions, not async: reading files and waiting for the model
+# would otherwise stop the server from answering anyone else.
+
+
+@app.get("/status")
+def status():
+    return {"mode": "cloud" if use_cloud() else "local"}
+
+
 # Endpoint to handle document uploads
 @app.post("/upload")
-async def upload_file(file: UploadFile = File(...)):
-    use_cloud = os.getenv("USE_CLOUD_SETUP", "false").lower() == "true"
-    
+def upload_file(file: UploadFile = File(...)):
+    # Only the name counts. A path in it could write outside the data folder.
+    filename = os.path.basename((file.filename or "").replace("\\", "/"))
+    if not filename.lower().endswith(SUPPORTED):
+        raise HTTPException(status_code=415, detail=f"This file type is not supported. Use {', '.join(SUPPORTED)}.")
+    content = file.file.read()
+
     try:
-        if use_cloud:
-            AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID")
-            AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY")
-            AWS_REGION = os.getenv("AWS_REGION")
-            S3_BUCKET_NAME = os.getenv("S3_BUCKET_NAME")
-            
-            s3_client = boto3.client('s3', aws_access_key_id=AWS_ACCESS_KEY_ID, aws_secret_access_key=AWS_SECRET_ACCESS_KEY, region_name=AWS_REGION)
-            ext = os.path.splitext(file.filename)[1].lower()
-            
-            with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp_file:
-                content = await file.read()
-                tmp_file.write(content)
-                tmp_filepath = tmp_file.name
-                
-            s3_client.upload_file(tmp_filepath, S3_BUCKET_NAME, file.filename)
-            result = ingest_single_file_cloud(tmp_filepath, file.filename)
-            os.remove(tmp_filepath)
+        if use_cloud():
+            with tempfile.TemporaryDirectory() as folder:
+                path = os.path.join(folder, "document" + os.path.splitext(filename)[1].lower())
+                with open(path, "wb") as f:
+                    f.write(content)
+                s3_client().upload_file(path, os.getenv("S3_BUCKET_NAME"), filename)
+                result = ingest_file(path, filename)
         else:
-            if not os.path.exists("data"):
-                os.makedirs("data")
-            filepath = os.path.join("data", file.filename)
-            with open(filepath, "wb") as f:
-                content = await file.read()
+            os.makedirs(DATA_DIR, exist_ok=True)
+            path = os.path.join(DATA_DIR, filename)
+            with open(path, "wb") as f:
                 f.write(content)
-                
-            result = ingest_single_file_local(filepath, file.filename)
-            
-        if result == True:
-            return {"status": "success", "message": f"Successfully ingested {file.filename}"}
-        elif result == "NO_TEXT":
-            return {"status": "warning", "message": f"{file.filename} is a scanned image. No text extracted."}
-        else:
-            raise HTTPException(status_code=500, detail=f"Failed to ingest {file.filename}")
-            
+            result = ingest_file(path, filename)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+    if result == "NO_TEXT":
+        return {"status": "warning", "message": f"{filename} has no text in it. If it is a scan, it needs OCR first."}
+    if not result:
+        raise HTTPException(status_code=422, detail=f"{filename} could not be read. Is the file damaged?")
+    return {"status": "success", "message": f"Successfully ingested {filename}"}
+
 
 class ChatRequest(BaseModel):
     question: str
 
+
+def _event(kind, **fields):
+    return f"data: {json.dumps({'type': kind, **fields})}\n\n"
+
+
+def _stream(chunks, first=None):
+    if first:
+        yield first
+    try:
+        for chunk in chunks:
+            yield _event("chunk", data=chunk)
+    except Exception as e:
+        # The answer has already started, so the error has to travel in the stream.
+        yield _event("error", data=str(e))
+    yield _event("end")
+
+
 # RAG Chat Stream
 @app.post("/chat/rag")
-async def chat_rag(request: ChatRequest):
+def chat_rag(request: ChatRequest):
     try:
         rag_result = stream_rag_model(request.question)
-        
-        async def event_stream():
-            # Send the sources and context so the UI can display them in an expander
-            sources_data = json.dumps({
-                "type": "sources", 
-                "data": rag_result["sources"],
-                "context": rag_result["retrieved_context"]
-            })
-            yield f"data: {sources_data}\n\n"
-            
-            # Stream the answer tokens
-            for chunk in rag_result["answer_stream"]:
-                chunk_data = json.dumps({"type": "chunk", "data": chunk})
-                yield f"data: {chunk_data}\n\n"
-                
-            # Send an end event
-            end_data = json.dumps({"type": "end"})
-            yield f"data: {end_data}\n\n"
-            
-        return StreamingResponse(event_stream(), media_type="text/event-stream")
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e)) from e
+    # Send the sources and context first so the UI can display them in an expander
+    sources = _event("sources", data=rag_result["sources"], context=rag_result["retrieved_context"])
+    return StreamingResponse(_stream(rag_result["answer_stream"], sources), media_type="text/event-stream")
+
 
 # Base Chat Stream
 @app.post("/chat/base")
-async def chat_base(request: ChatRequest):
+def chat_base(request: ChatRequest):
     try:
         base_stream = stream_base_model(request.question)
-        
-        async def event_stream():
-            for chunk in base_stream:
-                chunk_data = json.dumps({"type": "chunk", "data": chunk})
-                yield f"data: {chunk_data}\n\n"
-            
-            end_data = json.dumps({"type": "end"})
-            yield f"data: {end_data}\n\n"
-            
-        return StreamingResponse(event_stream(), media_type="text/event-stream")
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e)) from e
+    return StreamingResponse(_stream(base_stream), media_type="text/event-stream")
+
 
 @app.get("/history")
-async def get_history():
+def get_history():
     history = db.get_all_history()
     return {"history": history}
 
@@ -128,7 +120,7 @@ class SaveHistoryRequest(BaseModel):
     context: str = ""
 
 @app.post("/history/save")
-async def save_history(request: SaveHistoryRequest):
+def save_history(request: SaveHistoryRequest):
     try:
         db.save_interaction(request.question, request.base_answer, request.rag_answer, request.sources, request.context)
         return {"status": "success"}

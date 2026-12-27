@@ -18,6 +18,9 @@ def init_db():
             context TEXT
         )
     ''')
+    # Databases made by the first version have no context column, and saving a chat would fail.
+    if "context" not in [column[1] for column in cursor.execute("PRAGMA table_info(history)")]:
+        cursor.execute("ALTER TABLE history ADD COLUMN context TEXT")
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS documents (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
