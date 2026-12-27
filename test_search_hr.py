@@ -1,9 +1,6 @@
-from langchain_chroma import Chroma
-from langchain_ollama import OllamaEmbeddings
-import pprint
+from store import get_vector_store
 
-embeddings = OllamaEmbeddings(model='nomic-embed-text')
-db = Chroma(persist_directory='vector_db', embedding_function=embeddings)
+db = get_vector_store()
 
 query = "what are key capabilities"
 print(f"Querying: {query}")

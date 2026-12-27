@@ -1,10 +1,12 @@
-from langchain_chroma import Chroma
-from langchain_ollama import OllamaEmbeddings
+import os
+
+from store import get_vector_store, keyword_store_path
 
 try:
-    embeddings = OllamaEmbeddings(model='nomic-embed-text')
-    db = Chroma(persist_directory='vector_db', embedding_function=embeddings)
-    db.delete_collection()
+    get_vector_store().delete_collection()
+    # The keyword index holds the same documents, so it has to go too.
+    if os.path.exists(keyword_store_path()):
+        os.remove(keyword_store_path())
     print("Collection successfully deleted.")
 except Exception as e:
     print(f"Error: {e}")

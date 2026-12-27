@@ -1,130 +1,91 @@
 import os
-import boto3
 import tempfile
-import pickle
-from dotenv import load_dotenv
-from langchain_core.documents import Document
-from langchain_text_splitters import RecursiveCharacterTextSplitter
+
+# Unstructured reports usage to its makers unless it is told not to. Documents stay private here.
+os.environ.setdefault("DO_NOT_TRACK", "true")
 
 from langchain_community.document_loaders import (
     UnstructuredPDFLoader,
     UnstructuredPowerPointLoader,
     UnstructuredWordDocumentLoader,
-    TextLoader
 )
+from langchain_core.documents import Document
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-from langchain_ollama import OllamaEmbeddings
-from langchain_chroma import Chroma
-from langchain_pinecone import PineconeVectorStore
-from langchain_openai import OpenAIEmbeddings
-from pinecone import Pinecone
+from store import get_vector_store, replace_document, use_cloud
 
-load_dotenv()
-
-DB_DIR = "vector_db"
 DATA_DIR = "data"
-BM25_STORE = os.path.join(DB_DIR, "bm25_docs.pkl")
+CHUNK_SIZE = 800
+CHUNK_OVERLAP = 150
+SUPPORTED = (".txt", ".pdf", ".docx", ".pptx")
+
+
+def read_text(filepath):
+    """Reads a text file. Files saved by older Windows programs are not UTF-8."""
+    with open(filepath, "rb") as f:
+        data = f.read()
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace")
+
 
 def load_document(filepath):
-    """Routes the file to the correct document loader based on extension."""
+    """Reads a file into parts. Returns None if the file can't be read, and [] if it holds no text."""
     ext = os.path.splitext(filepath)[1].lower()
+    # "elements" keeps the parts that by_title makes, one per section. In the default mode the
+    # loader joins them into one long text again.
+    sections = {"mode": "elements", "chunking_strategy": "by_title",
+                "max_characters": CHUNK_SIZE, "combine_text_under_n_chars": 200}
     try:
-        # We use chunking_strategy="by_title" for Unstructured loaders to get heading-aware chunking natively
-        if ext == '.pdf':
-            loader = UnstructuredPDFLoader(filepath, chunking_strategy="by_title", strategy="fast")
-        elif ext == '.pptx':
-            loader = UnstructuredPowerPointLoader(filepath, chunking_strategy="by_title")
-        elif ext == '.docx':
-            loader = UnstructuredWordDocumentLoader(filepath, chunking_strategy="by_title")
-        elif ext == '.txt':
-            loader = TextLoader(filepath, encoding='utf-8')
+        if ext == ".pdf":
+            docs = UnstructuredPDFLoader(filepath, strategy="fast", **sections).load()
+        elif ext == ".pptx":
+            docs = UnstructuredPowerPointLoader(filepath, **sections).load()
+        elif ext == ".docx":
+            docs = UnstructuredWordDocumentLoader(filepath, **sections).load()
+        elif ext == ".txt":
+            docs = [Document(page_content=read_text(filepath))]
         else:
             print(f"Unsupported file extension {ext} for {filepath}")
-            return []
-        
-        return loader.load()
+            return None
     except Exception as e:
         print(f"Error loading {filepath}: {e}")
-        return []
+        return None
+    return [doc for doc in docs if doc.page_content.strip()]
 
-def update_bm25_index(new_docs):
-    """Persists document chunks to a pickle file for BM25 hybrid search."""
-    if not os.path.exists(DB_DIR):
-        os.makedirs(DB_DIR)
-        
-    all_docs = []
-    if os.path.exists(BM25_STORE):
-        with open(BM25_STORE, "rb") as f:
-            try:
-                all_docs = pickle.load(f)
-            except:
-                pass
-                
-    all_docs.extend(new_docs)
-    
-    with open(BM25_STORE, "wb") as f:
-        pickle.dump(all_docs, f)
 
-def ingest_single_file_local(filepath, filename):
-    """Ingests a single file into the local Chroma vector database and BM25 index."""
-    embeddings = OllamaEmbeddings(model="nomic-embed-text")
-    vector_store = Chroma(persist_directory=DB_DIR, embedding_function=embeddings)
-    
-    # We still keep a fallback splitter for txt files or large unstructured chunks
-    splitter = RecursiveCharacterTextSplitter(chunk_size=800, chunk_overlap=150)
-    
-    docs = load_document(filepath)
-    if not docs:
-        return False
-        
+def make_chunks(docs, source):
+    """Cuts parts that are still too long, and keeps only the details that search and citations need."""
+    splitter = RecursiveCharacterTextSplitter(chunk_size=CHUNK_SIZE, chunk_overlap=CHUNK_OVERLAP)
     for doc in docs:
-        doc.metadata["source"] = filename
-        
-    split_chunks = splitter.split_documents(docs)
-    if not split_chunks:
+        page = doc.metadata.get("page_number")
+        doc.metadata = {"source": source, **({"page": page} if page else {})}
+    return splitter.split_documents(docs)
+
+
+def ingest_file(filepath, source, vector_store=None):
+    """Indexes one file, in place of any earlier version of it. Returns True, False (unreadable) or "NO_TEXT"."""
+    docs = load_document(filepath)
+    if docs is None:
+        return False
+    chunks = make_chunks(docs, source)
+    if not chunks:
         return "NO_TEXT"
-        
-    BATCH_SIZE = 100
-    for i in range(0, len(split_chunks), BATCH_SIZE):
-        batch = split_chunks[i:i + BATCH_SIZE]
-        vector_store.add_documents(batch)
-        
-    update_bm25_index(split_chunks)
+    replace_document(vector_store or get_vector_store(), source, chunks)
+    print(f"  -> Indexed {len(chunks)} chunks of {source}")
     return True
 
-def ingest_single_file_cloud(filepath, filename):
-    """Ingests a single file into the cloud Pinecone vector database and local BM25 index."""
-    PINECONE_API_KEY = os.getenv("PINECONE_API_KEY")
-    PINECONE_INDEX_NAME = os.getenv("PINECONE_INDEX_NAME")
-    OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 
-    if not all([PINECONE_API_KEY, PINECONE_INDEX_NAME, OPENAI_API_KEY]):
-        print("Missing cloud API keys.")
-        return False
+def s3_client():
+    import boto3
+    return boto3.client(
+        "s3",
+        aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
+        aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
+        region_name=os.getenv("AWS_REGION"),
+    )
 
-    pc = Pinecone(api_key=PINECONE_API_KEY)
-    embeddings = OpenAIEmbeddings(model="text-embedding-3-small", openai_api_key=OPENAI_API_KEY)
-    vector_store = PineconeVectorStore(index_name=PINECONE_INDEX_NAME, embedding=embeddings)
-    splitter = RecursiveCharacterTextSplitter(chunk_size=800, chunk_overlap=150)
-
-    docs = load_document(filepath)
-    if not docs:
-        return False
-        
-    for doc in docs:
-        doc.metadata["source"] = filename
-        
-    split_chunks = splitter.split_documents(docs)
-    if not split_chunks:
-        return "NO_TEXT"
-        
-    BATCH_SIZE = 100
-    for i in range(0, len(split_chunks), BATCH_SIZE):
-        batch = split_chunks[i:i + BATCH_SIZE]
-        vector_store.add_documents(batch)
-        
-    update_bm25_index(split_chunks)
-    return True
 
 def create_local_vector_database():
     print("Running in LOCAL MODE...")
@@ -133,120 +94,56 @@ def create_local_vector_database():
         print(f"Created {DATA_DIR}/ directory. Please place your large files there.")
         return
 
-    embeddings = OllamaEmbeddings(model="nomic-embed-text")
-    vector_store = Chroma(persist_directory=DB_DIR, embedding_function=embeddings)
-    splitter = RecursiveCharacterTextSplitter(chunk_size=800, chunk_overlap=150)
-
-    files = [f for f in os.listdir(DATA_DIR) if f.lower().endswith(('.txt', '.pdf', '.docx', '.pptx'))]
+    files = sorted(f for f in os.listdir(DATA_DIR) if f.lower().endswith(SUPPORTED))
     if not files:
         print(f"No supported documents found in {DATA_DIR}/ directory.")
         return
 
-    total_chunks_added = 0
-    all_new_chunks = []
-
+    vector_store = get_vector_store()
+    done = 0
     for filename in files:
-        filepath = os.path.join(DATA_DIR, filename)
-        print(f"Processing {filename} locally with smart chunking...")
-        
-        docs = load_document(filepath)
-        if not docs:
-            continue
-            
-        for doc in docs:
-            doc.metadata["source"] = filename
-            
-        split_chunks = splitter.split_documents(docs)
-        
-        if split_chunks:
-            BATCH_SIZE = 100
-            for i in range(0, len(split_chunks), BATCH_SIZE):
-                batch = split_chunks[i:i + BATCH_SIZE]
-                vector_store.add_documents(batch)
-                
-            all_new_chunks.extend(split_chunks)
-            total_chunks_added += len(split_chunks)
-            print(f"  -> Added {len(split_chunks)} chunks")
-
-    update_bm25_index(all_new_chunks)
-    print(f"\nLocal Vector database ingestion completed! Total chunks indexed: {total_chunks_added}")
+        print(f"Processing {filename} locally...")
+        done += ingest_file(os.path.join(DATA_DIR, filename), filename, vector_store) is True
+    print(f"\nLocal Vector database ingestion completed! {done} of {len(files)} files indexed.")
 
 
 def create_cloud_vector_database():
     print("Running in ENTERPRISE CLOUD MODE...")
-    # Load Environment Variables
-    PINECONE_API_KEY = os.getenv("PINECONE_API_KEY")
-    PINECONE_INDEX_NAME = os.getenv("PINECONE_INDEX_NAME")
-    AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID")
-    AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY")
-    AWS_REGION = os.getenv("AWS_REGION")
-    S3_BUCKET_NAME = os.getenv("S3_BUCKET_NAME")
-    OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-
-    if not all([PINECONE_API_KEY, PINECONE_INDEX_NAME, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, S3_BUCKET_NAME, OPENAI_API_KEY]):
-        print("Error: Missing required cloud API keys. Please configure your .env file.")
+    needed = ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "S3_BUCKET_NAME",
+              "PINECONE_API_KEY", "PINECONE_INDEX_NAME", "OPENAI_API_KEY"]
+    missing = [name for name in needed if not os.getenv(name)]
+    if missing:
+        print(f"Error: Missing required cloud settings: {', '.join(missing)}. Please configure your .env file.")
         return
 
     print("Connecting to Pinecone and Amazon S3...")
-
-    pc = Pinecone(api_key=PINECONE_API_KEY)
-    embeddings = OpenAIEmbeddings(model="text-embedding-3-small", openai_api_key=OPENAI_API_KEY)
-    vector_store = PineconeVectorStore(index_name=PINECONE_INDEX_NAME, embedding=embeddings)
-    s3_client = boto3.client('s3', aws_access_key_id=AWS_ACCESS_KEY_ID, aws_secret_access_key=AWS_SECRET_ACCESS_KEY, region_name=AWS_REGION)
-    splitter = RecursiveCharacterTextSplitter(chunk_size=800, chunk_overlap=150)
-
+    bucket = os.getenv("S3_BUCKET_NAME")
+    client = s3_client()
     try:
-        response = s3_client.list_objects_v2(Bucket=S3_BUCKET_NAME)
-        files = [item['Key'] for item in response.get('Contents', []) if item['Key'].lower().endswith(('.txt', '.pdf', '.docx', '.pptx'))]
+        # S3 lists at most 1,000 files at a time, so go through every page.
+        pages = client.get_paginator("list_objects_v2").paginate(Bucket=bucket)
+        files = [item["Key"] for page in pages for item in page.get("Contents", [])
+                 if item["Key"].lower().endswith(SUPPORTED)]
     except Exception as e:
         print(f"Error accessing S3 bucket: {e}")
         return
-
     if not files:
-        print(f"No supported documents found in S3 Bucket: {S3_BUCKET_NAME}")
+        print(f"No supported documents found in S3 Bucket: {bucket}")
         return
 
-    total_chunks_added = 0
-    all_new_chunks = []
-
+    vector_store = get_vector_store()
+    done = 0
     for filename in files:
         print(f"Streaming {filename} from Amazon S3...")
-        s3_object = s3_client.get_object(Bucket=S3_BUCKET_NAME, Key=filename)
-        body = s3_object['Body'].read()
-        
-        ext = os.path.splitext(filename)[1].lower()
-        with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp_file:
-            tmp_file.write(body)
-            tmp_filepath = tmp_file.name
-            
-        docs = load_document(tmp_filepath)
-        os.remove(tmp_filepath)
-        
-        if not docs:
-            continue
-            
-        for doc in docs:
-            doc.metadata["source"] = filename
-            
-        split_chunks = splitter.split_documents(docs)
-        
-        if split_chunks:
-            BATCH_SIZE = 100
-            for i in range(0, len(split_chunks), BATCH_SIZE):
-                batch = split_chunks[i:i + BATCH_SIZE]
-                vector_store.add_documents(batch)
-                
-            all_new_chunks.extend(split_chunks)
-            total_chunks_added += len(split_chunks)
-            print(f"  -> Uploaded {len(split_chunks)} chunks to Pinecone")
-
-    update_bm25_index(all_new_chunks)
-    print(f"\nCloud Vector database ingestion completed! Total chunks indexed: {total_chunks_added}")
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "document" + os.path.splitext(filename)[1].lower())
+            client.download_file(bucket, filename, path)
+            done += ingest_file(path, filename, vector_store) is True
+    print(f"\nCloud Vector database ingestion completed! {done} of {len(files)} files indexed.")
 
 
 if __name__ == "__main__":
-    use_cloud = os.getenv("USE_CLOUD_SETUP", "false").lower() == "true"
-    if use_cloud:
+    if use_cloud():
         create_cloud_vector_database()
     else:
         create_local_vector_database()

@@ -1,8 +1,6 @@
-from langchain_chroma import Chroma
-from langchain_ollama import OllamaEmbeddings
+from store import get_vector_store
 
-embeddings = OllamaEmbeddings(model='nomic-embed-text')
-db = Chroma(persist_directory='vector_db', embedding_function=embeddings)
+db = get_vector_store()
 
 query = "How many casual leaves are allowed per year?"
 print(f"Querying: {query}")

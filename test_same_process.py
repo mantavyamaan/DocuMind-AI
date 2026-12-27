@@ -1,11 +1,11 @@
 import os
 os.environ['USE_CLOUD_SETUP'] = 'false'
 
-from ingest import ingest_single_file_local
-from rag import get_vector_store
+from ingest import ingest_file
+from store import get_vector_store
 
 print("Ingesting fake_mars_facts.txt...")
-success = ingest_single_file_local("fake_mars_facts.txt", "fake_mars_facts.txt")
+success = ingest_file("fake_mars_facts.txt", "fake_mars_facts.txt")
 print(f"Ingestion success: {success}")
 
 print("Testing retrieval immediately after ingestion...")
